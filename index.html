@@ -208,11 +208,37 @@
           <button class="focus-mode-btn" data-mode="deep90" data-seconds="5400">90 min</button>
         </div>
 
+        <!-- SUBJECT INPUT -->
+        <div class="focus-subject-wrap">
+          <input type="text" class="eve-input focus-subject-input" id="focus-subject-input" placeholder="What are you working on?">
+        </div>
+
         <!-- TIMER DISPLAY -->
         <div class="focus-timer-wrap">
           <svg class="timer-ring" viewBox="0 0 300 300">
+            <!-- Outer decorative ring -->
+            <circle class="ring-deco-outer" cx="150" cy="150" r="143"/>
+            <!-- Tick marks -->
+            <g class="ring-ticks" id="ring-ticks"></g>
+            <!-- Background track -->
             <circle class="ring-bg" cx="150" cy="150" r="130"/>
+            <!-- Glow layer (duplicate, blurred via filter) -->
+            <circle class="ring-progress-glow" id="ring-progress-glow" cx="150" cy="150" r="130"/>
+            <!-- Main progress arc -->
             <circle class="ring-progress" id="ring-progress" cx="150" cy="150" r="130"/>
+            <!-- Inner decorative ring -->
+            <circle class="ring-deco-inner" cx="150" cy="150" r="112"/>
+            <!-- SVG filter for glow -->
+            <defs>
+              <filter id="glow-filter" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="4" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+              <filter id="glow-strong" x="-100%" y="-100%" width="300%" height="300%">
+                <feGaussianBlur stdDeviation="8" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
           </svg>
           <div class="focus-timer-inner">
             <div class="focus-status" id="focus-status">READY</div>
@@ -225,6 +251,12 @@
         <div class="focus-controls">
           <button class="focus-ctrl-btn" id="focus-start-btn">START</button>
           <button class="focus-ctrl-btn secondary" id="focus-reset-btn">RESET</button>
+          <button class="focus-ctrl-btn secondary focus-fs-btn" id="focus-fullscreen-btn" title="Enter Fullscreen">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M1 4V1h3M10 1h3v3M13 10v3h-3M4 13H1v-3"/>
+            </svg>
+            IMMERSE
+          </button>
         </div>
 
         <!-- SESSION LOG FORM (shown after timer ends or manually) -->
@@ -439,6 +471,140 @@
 
   </main>
 </div>
+
+<!-- ═══════════════════════════════════════════
+     FULLSCREEN FOCUS CHAMBER
+════════════════════════════════════════════ -->
+<div id="focus-chamber" class="focus-chamber" aria-hidden="true">
+  <canvas id="chamber-canvas"></canvas>
+
+  <!-- Corner HUD markers -->
+  <div class="chamber-corner tl"><span class="ch-line h"></span><span class="ch-line v"></span></div>
+  <div class="chamber-corner tr"><span class="ch-line h"></span><span class="ch-line v"></span></div>
+  <div class="chamber-corner bl"><span class="ch-line h"></span><span class="ch-line v"></span></div>
+  <div class="chamber-corner br"><span class="ch-line h"></span><span class="ch-line v"></span></div>
+
+  <!-- Top HUD -->
+  <div class="chamber-hud-top">
+    <div class="chamber-hud-left">
+      <div class="chamber-sigil">
+        <svg viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="0.5" opacity="0.4"/>
+          <circle cx="12" cy="12" r="4"  stroke="currentColor" stroke-width="0.8" opacity="0.6"/>
+          <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
+          <line x1="12" y1="2"  x2="12" y2="8"  stroke="currentColor" stroke-width="0.8" opacity="0.5"/>
+          <line x1="12" y1="16" x2="12" y2="22" stroke="currentColor" stroke-width="0.8" opacity="0.5"/>
+          <line x1="2"  y1="12" x2="8"  y2="12" stroke="currentColor" stroke-width="0.8" opacity="0.5"/>
+          <line x1="16" y1="12" x2="22" y2="12" stroke="currentColor" stroke-width="0.8" opacity="0.5"/>
+        </svg>
+      </div>
+      <span class="chamber-system-label">EVE · FOCUS CHAMBER</span>
+    </div>
+    <div class="chamber-hud-right">
+      <span class="chamber-session-clock" id="chamber-clock">--:--</span>
+      <button class="chamber-exit-btn" id="chamber-exit-btn" title="Exit (ESC)">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M4.5 1H1v3.5M7.5 1H11v3.5M7.5 11H11V7.5M4.5 11H1V7.5"/>
+        </svg>
+        EXIT
+      </button>
+    </div>
+  </div>
+
+  <!-- Central core -->
+  <div class="chamber-core">
+    <div class="chamber-subject" id="chamber-subject"></div>
+
+    <!-- Ring -->
+    <div class="chamber-ring-wrap">
+      <svg class="chamber-ring-svg" viewBox="0 0 440 440" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="ch-glow-soft" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="4" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <filter id="ch-glow-strong" x="-80%" y="-80%" width="260%" height="260%">
+            <feGaussianBlur stdDeviation="10" result="b1"/>
+            <feGaussianBlur stdDeviation="20" result="b2"/>
+            <feMerge><feMergeNode in="b2"/><feMergeNode in="b1"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <radialGradient id="ch-bg-glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%"   stop-color="rgba(62,207,255,0.07)"/>
+            <stop offset="100%" stop-color="rgba(0,4,8,0)"/>
+          </radialGradient>
+        </defs>
+        <circle cx="220" cy="220" r="210" fill="url(#ch-bg-glow)"/>
+        <circle class="ch-orbit" cx="220" cy="220" r="208"/>
+        <g id="ch-ticks"></g>
+        <circle class="ch-track"  cx="220" cy="220" r="190"/>
+        <circle class="ch-glow-arc"  id="ch-glow-arc"  cx="220" cy="220" r="190" filter="url(#ch-glow-strong)"/>
+        <circle class="ch-arc"       id="ch-arc"       cx="220" cy="220" r="190" filter="url(#ch-glow-soft)"/>
+        <circle class="ch-dot"       id="ch-dot"       cx="220" cy="30"  r="5"   filter="url(#ch-glow-strong)"/>
+        <circle class="ch-inner-1"   cx="220" cy="220" r="172"/>
+        <circle class="ch-inner-2"   cx="220" cy="220" r="160"/>
+      </svg>
+
+      <div class="chamber-timer-display">
+        <div class="chamber-status-label" id="chamber-status">READY</div>
+        <div class="chamber-time"         id="chamber-time">00:00</div>
+        <div class="chamber-mode-name"    id="chamber-mode-name">STOPWATCH</div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="chamber-controls">
+      <button class="chamber-ctrl secondary" id="chamber-reset-btn">
+        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M1 3V1h2M1 3A5.5 5.5 0 1 0 3 1"/>
+        </svg>
+        RESET
+      </button>
+      <button class="chamber-ctrl primary" id="chamber-play-btn">
+        <svg id="ch-play-icon"  width="15" height="15" viewBox="0 0 15 15" fill="currentColor"><polygon points="4,2 12,7.5 4,13"/></svg>
+        <svg id="ch-pause-icon" width="15" height="15" viewBox="0 0 15 15" fill="currentColor" style="display:none"><rect x="2" y="1" width="4" height="13" rx="1"/><rect x="9" y="1" width="4" height="13" rx="1"/></svg>
+        <span id="ch-play-label">START</span>
+      </button>
+      <button class="chamber-ctrl secondary" id="chamber-log-btn">
+        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="2" y="1" width="9" height="11" rx="1"/>
+          <line x1="4" y1="4" x2="9" y2="4"/>
+          <line x1="4" y1="7" x2="9" y2="7"/>
+          <line x1="4" y1="10" x2="6.5" y2="10"/>
+        </svg>
+        LOG
+      </button>
+    </div>
+
+    <div class="chamber-quote" id="chamber-quote"></div>
+  </div>
+
+  <!-- Bottom HUD -->
+  <div class="chamber-hud-bottom">
+    <div class="ch-stat"><span class="ch-stat-val" id="ch-sessions">0</span><span class="ch-stat-lbl">SESSIONS TODAY</span></div>
+    <div class="ch-stat"><span class="ch-stat-val" id="ch-elapsed">00:00</span><span class="ch-stat-lbl">ELAPSED</span></div>
+    <div class="ch-stat"><span class="ch-stat-val" id="ch-mode-stat">READY</span><span class="ch-stat-lbl">STATUS</span></div>
+  </div>
+
+  <!-- Debrief panel -->
+  <div class="chamber-debrief" id="chamber-debrief">
+    <div class="chamber-debrief-inner">
+      <div class="chamber-debrief-title">— SESSION DEBRIEF —</div>
+      <input  class="chamber-input" id="ch-debrief-subject" type="text" placeholder="What did you work on?">
+      <div class="ch-debrief-stars-row">
+        <span class="ch-debrief-lbl">PRODUCTIVITY</span>
+        <div class="ch-stars" id="ch-stars">
+          <span data-val="1">◆</span><span data-val="2">◆</span><span data-val="3">◆</span><span data-val="4">◆</span><span data-val="5">◆</span>
+        </div>
+      </div>
+      <textarea class="chamber-input chamber-textarea" id="ch-debrief-notes" placeholder="Reflections..."></textarea>
+      <div class="ch-debrief-actions">
+        <button id="ch-debrief-save">COMMIT SESSION</button>
+        <button id="ch-debrief-dismiss" class="secondary">DISMISS</button>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /focus-chamber -->
 
 <script src="script.js"></script>
 </body>

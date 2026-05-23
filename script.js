@@ -392,6 +392,9 @@ function initFocus() {
   const ring = document.getElementById('ring-progress');
   if (ring) ring.style.strokeDasharray = RING_CIRCUMFERENCE;
 
+  // Draw tick marks on the small in-view ring
+  drawRingTicks('ring-ticks', 150, 130, 143);
+
   document.querySelectorAll('.focus-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       if (timerRunning) return;
@@ -405,11 +408,16 @@ function initFocus() {
       document.getElementById('focus-status').textContent = 'READY';
       document.getElementById('focus-mode-label').textContent = btn.textContent;
       hideFocusLog();
+      // Sync chamber if open
+      syncChamberMeta();
     });
   });
 
   document.getElementById('focus-start-btn').addEventListener('click', toggleTimer);
   document.getElementById('focus-reset-btn').addEventListener('click', resetTimer);
+
+  // Fullscreen button
+  document.getElementById('focus-fullscreen-btn')?.addEventListener('click', enterChamber);
 
   // Star rating
   document.querySelectorAll('#focus-productivity span').forEach(star => {
@@ -426,6 +434,30 @@ function initFocus() {
 
   updateTimerDisplay();
   renderFocusHistory();
+  initChamber();
+}
+
+// Draw evenly-spaced tick marks on an SVG group
+function drawRingTicks(groupId, cx, innerR, outerR) {
+  const g = document.getElementById(groupId);
+  if (!g) return;
+  const count = 60;
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * 2 * Math.PI - Math.PI / 2;
+    const isMajor = i % 5 === 0;
+    const r1 = isMajor ? outerR - 6  : outerR - 3;
+    const r2 = outerR;
+    const x1 = cx + r1 * Math.cos(angle);
+    const y1 = cx + r1 * Math.sin(angle);
+    const x2 = cx + r2 * Math.cos(angle);
+    const y2 = cx + r2 * Math.sin(angle);
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+    line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+    line.style.opacity = isMajor ? '0.35' : '0.15';
+    line.style.strokeWidth = isMajor ? '1.2' : '0.7';
+    g.appendChild(line);
+  }
 }
 
 function toggleTimer() {
@@ -434,6 +466,7 @@ function toggleTimer() {
     timerRunning = true;
     btn.textContent = 'PAUSE';
     document.getElementById('focus-status').textContent = 'ACTIVE';
+    setChamberStatus('ACTIVE', true);
     timerInterval = setInterval(() => {
       timerElapsed++;
       if (timerMode !== 'stopwatch' && timerElapsed >= timerTarget) {
@@ -444,7 +477,10 @@ function toggleTimer() {
         updateRing();
         document.getElementById('focus-status').textContent = 'COMPLETE';
         btn.textContent = 'START';
+        setChamberStatus('COMPLETE', false);
+        document.getElementById('focus-chamber')?.classList.add('complete');
         showFocusLog();
+        showChamberDebrief();
         return;
       }
       updateTimerDisplay();
@@ -455,6 +491,27 @@ function toggleTimer() {
     clearInterval(timerInterval);
     btn.textContent = 'RESUME';
     document.getElementById('focus-status').textContent = 'PAUSED';
+    setChamberStatus('PAUSED', false);
+  }
+}
+
+function setChamberStatus(text, isRunning) {
+  const cs = document.getElementById('chamber-status');
+  const ms = document.getElementById('ch-mode-stat');
+  const svg = document.querySelector('.chamber-ring-svg');
+  const playIcon  = document.getElementById('ch-play-icon');
+  const pauseIcon = document.getElementById('ch-pause-icon');
+  const playLabel = document.getElementById('ch-play-label');
+
+  if (cs)  cs.textContent  = text;
+  if (ms)  ms.textContent  = text;
+
+  if (svg) svg.classList.toggle('running', isRunning);
+
+  if (playIcon && pauseIcon && playLabel) {
+    playIcon.style.display  = isRunning ? 'none'  : 'block';
+    pauseIcon.style.display = isRunning ? 'block' : 'none';
+    playLabel.textContent   = isRunning ? 'PAUSE' : (text === 'PAUSED' ? 'RESUME' : 'START');
   }
 }
 
@@ -464,38 +521,79 @@ function resetTimer() {
   timerElapsed = 0;
   document.getElementById('focus-start-btn').textContent = 'START';
   document.getElementById('focus-status').textContent = 'READY';
+  setChamberStatus('READY', false);
+  document.getElementById('focus-chamber')?.classList.remove('complete');
   updateTimerDisplay();
   updateRing();
   hideFocusLog();
+  hideChamberDebrief();
 }
 
 function updateTimerDisplay() {
-  const secs = timerMode === 'stopwatch' ? timerElapsed : timerTarget - timerElapsed;
   const display = timerMode === 'stopwatch' ? timerElapsed : Math.max(0, timerTarget - timerElapsed);
   const h = Math.floor(display / 3600);
   const m = Math.floor((display % 3600) / 60);
   const s = display % 60;
-  const el = document.getElementById('focus-timer');
-  if (!el) return;
+  let timeStr;
   if (h > 0) {
-    el.textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    timeStr = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
   } else {
-    el.textContent = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    timeStr = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  }
+  const el = document.getElementById('focus-timer');
+  if (el) el.textContent = timeStr;
+
+  // Sync chamber display
+  const ct = document.getElementById('chamber-time');
+  if (ct) ct.textContent = timeStr;
+  const ce = document.getElementById('ch-elapsed');
+  if (ce) {
+    const em = Math.floor(timerElapsed / 60);
+    const es = timerElapsed % 60;
+    ce.textContent = `${String(em).padStart(2,'0')}:${String(es).padStart(2,'0')}`;
   }
 }
 
 function updateRing() {
+  // Small ring (focus view)
   const ring = document.getElementById('ring-progress');
-  if (!ring) return;
+  const ringGlow = document.getElementById('ring-progress-glow');
   let progress = 0;
   if (timerMode === 'stopwatch') {
-    // For stopwatch, fill over 90 minutes max
     progress = Math.min(timerElapsed / 5400, 1);
   } else {
     progress = timerTarget > 0 ? timerElapsed / timerTarget : 0;
   }
   const offset = RING_CIRCUMFERENCE * (1 - progress);
-  ring.style.strokeDashoffset = offset;
+  if (ring)     ring.style.strokeDashoffset     = offset;
+  if (ringGlow) ringGlow.style.strokeDashoffset = offset;
+
+  // Chamber ring
+  updateChamberRing(progress);
+}
+
+const CHAMBER_CIRCUMFERENCE = 2 * Math.PI * 190; // ≈ 1193.8
+
+function updateChamberRing(progress) {
+  const arc     = document.getElementById('ch-arc');
+  const glowArc = document.getElementById('ch-glow-arc');
+  const dot     = document.getElementById('ch-dot');
+  if (!arc) return;
+
+  const offset = CHAMBER_CIRCUMFERENCE * (1 - progress);
+  arc.style.strokeDashoffset     = offset;
+  glowArc.style.strokeDashoffset = offset;
+
+  // Reposition leading-edge dot
+  if (dot) {
+    const angle = progress * 2 * Math.PI - Math.PI / 2;
+    const cx = 220, cy = 220, r = 190;
+    const dx = cx + r * Math.cos(angle);
+    const dy = cy + r * Math.sin(angle);
+    dot.setAttribute('cx', dx);
+    dot.setAttribute('cy', dy);
+    dot.classList.toggle('visible', progress > 0.005);
+  }
 }
 
 function showFocusLog() {
@@ -564,6 +662,293 @@ function renderFocusHistory() {
       </div>
     `;
   }).join('');
+}
+
+// ═══════════════════════════════
+// FOCUS CHAMBER — FULLSCREEN
+// ═══════════════════════════════
+
+const CHAMBER_QUOTES = [
+  "The mission continues.",
+  "Discipline shapes destiny.",
+  "Silence the noise. Begin.",
+  "Earn it every day.",
+  "The work is the answer.",
+  "No shortcuts. No excuses.",
+  "Built through repetition.",
+  "Set your heart ablaze.",
+  "One more step forward.",
+  "Stay locked in.",
+];
+
+let chamberProductivity = 0;
+let chamberParticleRAF  = null;
+let chamberQuoteTimer   = null;
+
+function initChamber() {
+  // Build chamber ring ticks
+  drawRingTicks('ch-ticks', 220, 200, 208);
+
+  // Set arc dasharray
+  const arc     = document.getElementById('ch-arc');
+  const glowArc = document.getElementById('ch-glow-arc');
+  if (arc)     arc.style.strokeDasharray     = CHAMBER_CIRCUMFERENCE;
+  if (glowArc) glowArc.style.strokeDasharray = CHAMBER_CIRCUMFERENCE;
+
+  // Wire exit button
+  document.getElementById('chamber-exit-btn')?.addEventListener('click', exitChamber);
+
+  // Wire play/pause inside chamber
+  document.getElementById('chamber-play-btn')?.addEventListener('click', () => {
+    toggleTimer();
+  });
+
+  // Wire reset inside chamber
+  document.getElementById('chamber-reset-btn')?.addEventListener('click', () => {
+    resetTimer();
+  });
+
+  // Wire log button inside chamber
+  document.getElementById('chamber-log-btn')?.addEventListener('click', () => {
+    showChamberDebrief();
+  });
+
+  // Debrief stars
+  document.querySelectorAll('#ch-stars span').forEach(s => {
+    s.addEventListener('click', () => {
+      chamberProductivity = parseInt(s.dataset.val);
+      focusProductivity   = chamberProductivity; // keep in sync
+      document.querySelectorAll('#ch-stars span').forEach(x => {
+        x.classList.toggle('active', parseInt(x.dataset.val) <= chamberProductivity);
+      });
+    });
+  });
+
+  // Debrief save
+  document.getElementById('ch-debrief-save')?.addEventListener('click', () => {
+    // Mirror values into the main focus log fields so saveFocusSession() works
+    const subj  = document.getElementById('ch-debrief-subject')?.value.trim();
+    const notes = document.getElementById('ch-debrief-notes')?.value.trim();
+    if (subj)  document.getElementById('focus-log-subject').value = subj;
+    if (notes) document.getElementById('focus-log-notes').value   = notes;
+    saveFocusSession();
+    hideChamberDebrief();
+  });
+
+  // Debrief dismiss
+  document.getElementById('ch-debrief-dismiss')?.addEventListener('click', hideChamberDebrief);
+
+  // ESC key
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (document.getElementById('focus-chamber').classList.contains('chamber-active')) {
+        exitChamber();
+      }
+    }
+  });
+
+  // Fullscreen change events (user presses F11 / native ESC)
+  document.addEventListener('fullscreenchange',       onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+  // Rotate quote on load
+  rotateQuote();
+}
+
+function syncChamberMeta() {
+  // Mode label
+  const activeBtn = document.querySelector('.focus-mode-btn.active');
+  const modeLabel = activeBtn ? activeBtn.textContent.toUpperCase() : 'STOPWATCH';
+  const cmn = document.getElementById('chamber-mode-name');
+  if (cmn) cmn.textContent = modeLabel;
+  const cms = document.getElementById('ch-mode-stat');
+  if (cms) cms.textContent = 'READY';
+
+  // Subject
+  const subject = document.getElementById('focus-subject-input')?.value.trim() || '';
+  const cs = document.getElementById('chamber-subject');
+  if (cs) cs.textContent = subject;
+
+  // Sessions today count
+  const today = todayKey();
+  const sessions = loadData('focus_sessions') || [];
+  const count = sessions.filter(s => s.date === today).length;
+  const css = document.getElementById('ch-sessions');
+  if (css) css.textContent = count;
+}
+
+function enterChamber() {
+  syncChamberMeta();
+  updateTimerDisplay();
+  updateRing();
+
+  const chamber = document.getElementById('focus-chamber');
+  chamber.classList.add('chamber-active');
+  chamber.setAttribute('aria-hidden', 'false');
+
+  // Request native fullscreen
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+  if (req) req.call(el).catch(() => {/* graceful — still show overlay */});
+
+  // Start ambient canvas
+  startChamberParticles();
+
+  // Update clock in HUD
+  updateChamberClock();
+
+  // Cycle quotes every 90s
+  clearInterval(chamberQuoteTimer);
+  chamberQuoteTimer = setInterval(rotateQuote, 90000);
+}
+
+function exitChamber() {
+  const chamber = document.getElementById('focus-chamber');
+  chamber.classList.remove('chamber-active');
+  chamber.setAttribute('aria-hidden', 'true');
+
+  // Exit native fullscreen
+  const exit = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+  if (exit && (document.fullscreenElement || document.webkitFullscreenElement)) {
+    exit.call(document).catch(() => {});
+  }
+
+  // Stop canvas
+  if (chamberParticleRAF) {
+    cancelAnimationFrame(chamberParticleRAF);
+    chamberParticleRAF = null;
+  }
+  clearInterval(chamberQuoteTimer);
+}
+
+function onFullscreenChange() {
+  // If user exited native fullscreen without using our button, close the overlay too
+  const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  if (!isFs) {
+    const chamber = document.getElementById('focus-chamber');
+    if (chamber.classList.contains('chamber-active')) exitChamber();
+  }
+}
+
+function showChamberDebrief() {
+  document.getElementById('chamber-debrief')?.classList.add('visible');
+  // Pre-fill subject from the main input
+  const subject = document.getElementById('focus-subject-input')?.value.trim() || '';
+  const sd = document.getElementById('ch-debrief-subject');
+  if (sd && !sd.value) sd.value = subject;
+}
+
+function hideChamberDebrief() {
+  document.getElementById('chamber-debrief')?.classList.remove('visible');
+}
+
+function rotateQuote() {
+  const el = document.getElementById('chamber-quote');
+  if (!el) return;
+  el.style.opacity = '0';
+  setTimeout(() => {
+    el.textContent = CHAMBER_QUOTES[Math.floor(Math.random() * CHAMBER_QUOTES.length)];
+    el.style.opacity = '0.6';
+  }, 700);
+}
+
+function updateChamberClock() {
+  if (!document.getElementById('focus-chamber').classList.contains('chamber-active')) return;
+  const now = new Date();
+  const t = now.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+  const cc = document.getElementById('chamber-clock');
+  if (cc) cc.textContent = t;
+  setTimeout(updateChamberClock, 10000);
+}
+
+// ── Chamber ambient particles ──
+function startChamberParticles() {
+  const canvas = document.getElementById('chamber-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  let W, H, pts;
+
+  function resize() {
+    W = canvas.width  = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function mkPt() {
+    return {
+      x:     Math.random() * W,
+      y:     Math.random() * H,
+      r:     Math.random() * 1.4 + 0.2,
+      vx:    (Math.random() - 0.5) * 0.18,
+      vy:    (Math.random() - 0.5) * 0.18,
+      alpha: Math.random() * 0.35 + 0.04,
+      phase: Math.random() * Math.PI * 2,
+    };
+  }
+  pts = Array.from({ length: 90 }, mkPt);
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    // Deep ambient radial glow
+    const cx = W * 0.5, cy = H * 0.48;
+    const g1 = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.55);
+    g1.addColorStop(0, 'rgba(4, 20, 50, 0.55)');
+    g1.addColorStop(1, 'rgba(0, 4, 8, 0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle horizontal grid lines
+    for (let y = 0; y < H; y += 90) {
+      ctx.beginPath();
+      ctx.moveTo(0, y); ctx.lineTo(W, y);
+      ctx.strokeStyle = 'rgba(62, 207, 255, 0.012)';
+      ctx.lineWidth   = 1;
+      ctx.stroke();
+    }
+    // Subtle vertical grid lines
+    for (let x = 0; x < W; x += 140) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0); ctx.lineTo(x, H);
+      ctx.strokeStyle = 'rgba(62, 207, 255, 0.008)';
+      ctx.lineWidth   = 1;
+      ctx.stroke();
+    }
+
+    // Particles
+    pts.forEach(p => {
+      p.phase += 0.008;
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0) p.x = W; if (p.x > W) p.x = 0;
+      if (p.y < 0) p.y = H; if (p.y > H) p.y = 0;
+      const a = p.alpha * (0.65 + 0.35 * Math.sin(p.phase));
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(62, 207, 255, ${a})`;
+      ctx.fill();
+    });
+
+    // Connection threads
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        const dx   = pts[i].x - pts[j].x;
+        const dy   = pts[i].y - pts[j].y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 110) {
+          ctx.beginPath();
+          ctx.moveTo(pts[i].x, pts[i].y);
+          ctx.lineTo(pts[j].x, pts[j].y);
+          ctx.strokeStyle = `rgba(62, 207, 255, ${0.04 * (1 - dist / 110)})`;
+          ctx.lineWidth   = 0.5;
+          ctx.stroke();
+        }
+      }
+    }
+
+    chamberParticleRAF = requestAnimationFrame(draw);
+  }
+  draw();
 }
 
 // ═══════════════════════════════
